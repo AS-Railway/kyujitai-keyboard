@@ -1,0 +1,30 @@
+name: build
+on:
+  push: { branches: [main] }
+  workflow_dispatch:
+permissions: { contents: write }
+jobs:
+  ipa:
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: 変換のテスト
+        run: swiftc -O Shared/Engine.swift Tests/main.swift -o /tmp/t && /tmp/t Keyboard/Data
+      - name: 組み立て
+        run: |
+          which xcodegen || brew install xcodegen
+          xcodegen
+          xcodebuild -project Kyujitai.xcodeproj -scheme Kyujitai -configuration Release -sdk iphoneos \
+            -destination 'generic/platform=iOS' -derivedDataPath build/dd CODE_SIGNING_ALLOWED=NO build
+      - name: IPAにまとめる
+        run: |
+          mkdir Payload
+          cp -R build/dd/Build/Products/Release-iphoneos/Kyujitai.app Payload/
+          ls Payload/Kyujitai.app/PlugIns/KyujitaiKeyboard.appex
+          zip -qry Kyujitai.ipa Payload
+      - name: 配布ページに置く
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          gh release view latest >/dev/null 2>&1 || gh release create latest --title 旧字体キーボード --notes "署名なしのIPA。Sideloadlyなどで自分のApple IDで署名して入れる。"
+          gh release upload latest Kyujitai.ipa --clobber

@@ -1,0 +1,45 @@
+name: Kyujitai
+options:
+  deploymentTarget: { iOS: "16.0" }
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    MARKETING_VERSION: "0.1"
+    CURRENT_PROJECT_VERSION: "1"
+    TARGETED_DEVICE_FAMILY: "1,2"
+targets:
+  Kyujitai:
+    type: application
+    platform: iOS
+    sources:
+      - App
+      - path: Keyboard/Data/license.txt
+        buildPhase: resources
+    dependencies: [{ target: KyujitaiKeyboard }]
+    settings: { base: { PRODUCT_BUNDLE_IDENTIFIER: app.kyujitai.kb } }
+    info:
+      path: build/App-Info.plist
+      properties:
+        CFBundleDisplayName: 旧字体
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        UILaunchScreen: {}
+  KyujitaiKeyboard:
+    type: app-extension
+    platform: iOS
+    sources: [Keyboard, Shared]
+    settings: { base: { PRODUCT_BUNDLE_IDENTIFIER: app.kyujitai.kb.keyboard, APPLICATION_EXTENSION_API_ONLY: "YES" } }
+    info:
+      path: build/Keyboard-Info.plist
+      properties:
+        CFBundleDisplayName: 旧字体
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.keyboard-service
+          NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).KeyboardViewController
+          NSExtensionAttributes:
+            IsASCIICapable: false
+            PrefersRightToLeft: false
+            PrimaryLanguage: ja
+            RequestsOpenAccess: false
