@@ -399,22 +399,24 @@ final class KeyboardViewController: UIInputViewController {
                 p.deleteBackward()
                 if run > 1 { p.adjustTextPosition(byCharacterOffset: -(run - 1)) }
             }
-        } else if p.documentContextBeforeInput?.last == "\n" {
-            // 空の行を消して、一つ上の行の左端（続きを書く位置）へ
+        } else {
+            // 空の行では、前の文字が「改行」か「何もない」と返ってくる
+            let before = p.documentContextBeforeInput ?? "", emptyLine = before.isEmpty || before.last == "\n"
             p.deleteBackward()
-            later { [weak self] in self?.goLineStart(8) }
-        } else if (p.documentContextAfterInput ?? "").isEmpty {
-            p.deleteBackward()
+            // 空の行を消したら、一つ上の行の左端（続きを書く位置）へ
+            if emptyLine { let stamp = lastEdit; later { [weak self] in self?.goLineStart(8, stamp) } }
         }
     }
 
-    /// 行の左端までカーソルを動かす。一度に見える範囲は限られるので、くり返す。
-    private func goLineStart(_ tries: Int) {
+    /// 行の左端までカーソルを動かす。相手の返事が遅れたり、一度に見える範囲が限られたりするので、くり返す。
+    /// 途中で次の操作があったらやめる。
+    private func goLineStart(_ tries: Int, _ stamp: Date) {
         let p = textDocumentProxy
-        guard tries > 0, comp.isEmpty, let line = p.documentContextBeforeInput?.split(separator: "\n", omittingEmptySubsequences: false).last, !line.isEmpty else { return }
-        lastEdit = Date()
-        p.adjustTextPosition(byCharacterOffset: -line.utf16.count)
-        later { [weak self] in self?.goLineStart(tries - 1) }
+        guard tries > 0, comp.isEmpty, lastEdit == stamp else { return }
+        if let line = p.documentContextBeforeInput?.split(separator: "\n", omittingEmptySubsequences: false).last, !line.isEmpty {
+            p.adjustTextPosition(byCharacterOffset: -line.utf16.count)
+        }
+        later { [weak self] in self?.goLineStart(tries - 1, stamp) }
     }
 
     /// 相手のアプリで別の場所が押されたり、送信で欄が空になったりしたら、入力中の字を手放す
@@ -514,6 +516,7 @@ final class KeyboardViewController: UIInputViewController {
     private func moveCursor(_ n: Int) {
         guard comp.isEmpty else { return }
         last = nil
+        lastEdit = Date()
         textDocumentProxy.adjustTextPosition(byCharacterOffset: n)
     }
 

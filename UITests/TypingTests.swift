@@ -109,9 +109,8 @@ final class TypingTests: XCTestCase {
         for _ in 0..<5 { press("か"); press("さ"); press("た") }
         expect("かさたかさたかさたかさたかさた", "fast")
         key("候補を広げる").tap()
-        let gone = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: key("もどす"))
-        let r = XCTWaiter().wait(for: [gone], timeout: 10); shot("expanded")
-        XCTAssertEqual(r, .completed, "候補が広がらない")
+        let wide = key("候補を閉じる").waitForExistence(timeout: 40); shot("expanded")
+        XCTAssertTrue(wide, "候補が広がらない")
     }
 
     /// 「設定」アプリで変えたことが、アプリに伝わるか

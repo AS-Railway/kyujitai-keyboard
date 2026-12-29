@@ -24,6 +24,21 @@ private final class CandidateCell: UICollectionViewCell {
     }
 }
 
+/// 広げたとき、候補を左から詰めて並べる
+private final class LeftLayout: UICollectionViewFlowLayout {
+    override func layoutAttributesForElements(in rect: CGRect) -> [UICollectionViewLayoutAttributes]? {
+        guard scrollDirection == .vertical else { return super.layoutAttributesForElements(in: rect) }
+        var x: CGFloat = 0, y: CGFloat = -1
+        return super.layoutAttributesForElements(in: rect)?.sorted { $0.indexPath < $1.indexPath }.map { a in
+            let c = a.copy() as! UICollectionViewLayoutAttributes
+            if c.frame.minY != y { x = 0; y = c.frame.minY }
+            c.frame.origin.x = x
+            x = c.frame.maxX
+            return c
+        }
+    }
+}
+
 /// 変換候補。見えている分だけを描く。右端の矢印で全体に広がる。
 final class CandidateBar: UIView, UICollectionViewDataSource, UICollectionViewDelegateFlowLayout {
     static let height: CGFloat = 44
@@ -32,7 +47,7 @@ final class CandidateBar: UIView, UICollectionViewDataSource, UICollectionViewDe
     private(set) var expanded = false
     private var items: [String] = []
     private var selected = -1
-    private let flow = UICollectionViewFlowLayout()
+    private let flow = LeftLayout()
     private lazy var list = UICollectionView(frame: .zero, collectionViewLayout: flow)
     private let arrow = UIButton(type: .system)
 
@@ -83,6 +98,7 @@ final class CandidateBar: UIView, UICollectionViewDataSource, UICollectionViewDe
         expanded = on
         flow.scrollDirection = on ? .vertical : .horizontal
         arrow.setImage(UIImage(systemName: on ? "chevron.up" : "chevron.down"), for: .normal)
+        arrow.accessibilityLabel = on ? "候補を閉じる" : "候補を広げる"
         onExpand?(on)
         flow.invalidateLayout()
     }
