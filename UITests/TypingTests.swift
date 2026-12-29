@@ -41,6 +41,8 @@ final class TypingTests: XCTestCase {
         expect("きえうょきうと", "reading")
         press("次候補"); expect("驛京東", "select")
         press("確定"); expect("驛京東", "commit")
+        // 確定のあと、続きが左端に入るか
+        sleep(1); press("さ"); press("確定"); expect("さ驛京東", "caret"); press("削除"); expect("驛京東", "caret-delete")
         press("か"); press("か"); expect("き驛京東", "toggle")
         press("もどす"); expect("か驛京東", "reverse")
         press("次の文字"); press("か"); expect("かか驛京東", "next")

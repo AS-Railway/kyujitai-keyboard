@@ -338,36 +338,45 @@ final class KeyboardViewController: UIInputViewController {
         asciiAfter = rtl ? textDocumentProxy.documentContextAfterInput?.prefix(while: isHalf).count ?? 0 : 0
     }
 
-    /// 入力中の字を text に置きかえて確定する。右から読むときは、そのあとカーソルを左端へ戻す。
+    /// 入力中の字を text に置きかえて確定する。
+    /// 右から読むときは、カーソルを左端に置いたまま確定する（確定後に動かすと、無視されることがある）。
     private func write(_ text: String) {
+        guard !text.isEmpty else { return }
         lastEdit = Date()
         let p = textDocumentProxy
-        func put(_ m: String) {
-            guard !m.isEmpty else { return }
-            p.setMarkedText(m, selectedRange: NSRange(location: m.utf16.count, length: 0))
-            p.unmarkText()
-        }
-        guard rtl else { put(text); return }
-        let half = text.prefix(while: isHalf)
+        let half = rtl ? String(text.prefix(while: isHalf)) : ""
         if asciiAfter > 0, !half.isEmpty {
             // 前の英数字の続きなので、その右端に足す
+            let n = asciiAfter, rest = String(text.dropFirst(half.count))
+            asciiAfter = rest.isEmpty ? n + half.count : rest.reversed().prefix(while: isHalf).count
             p.setMarkedText("", selectedRange: NSRange(location: 0, length: 0)); p.unmarkText()
-            p.adjustTextPosition(byCharacterOffset: asciiAfter)
-            p.insertText(String(half))
-            p.adjustTextPosition(byCharacterOffset: -(asciiAfter + half.count))
-        } else if !half.isEmpty || !text.isEmpty {
-            let m = mirrored(text)
-            put(m)
-            p.adjustTextPosition(byCharacterOffset: -m.utf16.count)
-            asciiAfter = text.reversed().prefix(while: isHalf).count
+            later { [weak self] in
+                p.adjustTextPosition(byCharacterOffset: n)
+                self?.later {
+                    p.insertText(half)
+                    p.adjustTextPosition(byCharacterOffset: -(n + half.count))
+                    if !rest.isEmpty { self?.later { self?.put(rest) } }
+                }
+            }
             return
         }
-        let rest = String(text.dropFirst(half.count))
-        if rest.isEmpty { asciiAfter += half.count; return }
-        let m = mirrored(rest)
-        put(m)
+        put(text)
+        asciiAfter = rtl ? text.reversed().prefix(while: isHalf).count : 0
+    }
+
+    private func put(_ text: String) {
+        let p = textDocumentProxy, m = rtl ? mirrored(text) : text
+        p.setMarkedText(m, selectedRange: NSRange(location: rtl ? 0 : m.utf16.count, length: 0))
+        p.unmarkText()
+        if rtl { DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) { [weak self] in self?.returnToLeft(m) } }
+    }
+
+    /// 確定でカーソルが右端へ動いてしまうアプリでは、左端へ戻す
+    private func returnToLeft(_ m: String) {
+        let p = textDocumentProxy
+        guard comp.isEmpty, p.documentContextAfterInput?.hasPrefix(m) != true, p.documentContextBeforeInput?.hasSuffix(m) == true else { return }
+        lastEdit = Date()
         p.adjustTextPosition(byCharacterOffset: -m.utf16.count)
-        asciiAfter = rest.reversed().prefix(while: isHalf).count
     }
 
     private func later(_ f: @escaping () -> Void) {
