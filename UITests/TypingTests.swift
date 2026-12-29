@@ -21,19 +21,48 @@ final class TypingTests: XCTestCase {
         let ok = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", s), object: field)
         let r = XCTWaiter().wait(for: [ok], timeout: 4)
         shot(note)
+        continueAfterFailure = true
         XCTAssertEqual(r, .completed, "\(note): 期待「\(s)」 実際「\(field.value ?? "")」")
     }
-    func open() {
-        continueAfterFailure = true
-        app.launch()
+    /// 「設定」アプリで、このキーボードを追加する（追加ずみなら何もしない）
+    func addKeyboard() {
+        let p = XCUIApplication(bundleIdentifier: "com.apple.Preferences")
+        p.terminate(); p.launch()
+        func tap(_ t: String) -> Bool {
+            let e = p.cells.staticTexts[t].firstMatch, b = p.buttons[t].firstMatch, any = p.staticTexts[t].firstMatch
+            for _ in 0..<8 {
+                for x in [e, b, any] where x.exists && x.isHittable { x.tap(); sleep(2); return true }
+                p.swipeUp(velocity: .slow); sleep(1)
+            }
+            shot("no-\(t)"); print(p.debugDescription); return false
+        }
+        guard tap("General"), tap("Keyboard"), tap("Keyboards") else { XCTFail("設定が開けない"); return }
+        if !p.staticTexts["旧字体"].exists {
+            guard tap("Add New Keyboard..."), tap("旧字体") else { XCTFail("キーボードを追加できない"); return }
+        }
+        shot("keyboards")
+        p.terminate()
+    }
+    func showKeyboard() {
         field.tap()
-        let ok = key("あ").waitForExistence(timeout: 20)
-        shot("open")
-        if !ok { print(app.debugDescription); XCTFail("キーボードが出ない") }
+        // 地球儀キーで、このキーボードが出るまで切り替える
+        for _ in 0..<5 {
+            if key("あ").waitForExistence(timeout: 4) { shot("open"); return }
+            let g = app.buttons["Next keyboard"].firstMatch
+            if g.exists { g.tap() }
+        }
+        shot("not-open"); print(app.debugDescription); XCTFail("キーボードが出ない")
+    }
+    func open() {
+        addKeyboard()
+        app.launch()
+        showKeyboard()
     }
     func toukyoueki() {
         press("た", 4); press("あ", 2); press("か", 1); press("や", 4); press("小゛゜"); press("あ", 2); press("あ", 3); press("か", 1)
     }
+
+    override func setUp() { continueAfterFailure = false }
 
     func test1右から() {
         open()
@@ -55,14 +84,14 @@ final class TypingTests: XCTestCase {
     }
 
     func test2左からと設定() {
+        addKeyboard()
         app.launch()
         let s = app.switches["右から左に書く"]
         XCTAssertTrue(s.waitForExistence(timeout: 10), "共有の設定が使えない")
         s.coordinate(withNormalizedOffset: CGVector(dx: 0.93, dy: 0.5)).tap()
         shot("settings")
         XCTAssertEqual(s.value as? String, "0")
-        field.tap()
-        XCTAssertTrue(key("あ").waitForExistence(timeout: 20))
+        showKeyboard()
         toukyoueki(); press("次候補"); press("確定"); expect("東京驛", "ltr")
         press("もどす"); expect("とうきょうえき", "undo")
         for _ in 0..<7 { press("削除") }
@@ -71,5 +100,25 @@ final class TypingTests: XCTestCase {
         for _ in 0..<5 { press("か"); press("さ"); press("た") }
         expect("かさたかさたかさたかさたかさた", "fast")
         key("候補を広げる").tap(); shot("expanded")
+    }
+
+    /// 「設定」アプリで変えたことが、アプリに伝わるか
+    func test3設定アプリ() {
+        app.launch()
+        app.buttons["「設定」アプリで開く"].tap()
+        let p = XCUIApplication(bundleIdentifier: "com.apple.Preferences")
+        let s = p.switches["旧字体に変換"].firstMatch
+        let there = s.waitForExistence(timeout: 10)
+        shot("settings-app")
+        if !there { print(p.debugDescription) }
+        XCTAssertTrue(there, "「設定」アプリに項目がない")
+        let before = s.value as? String
+        s.coordinate(withNormalizedOffset: CGVector(dx: 0.93, dy: 0.5)).tap(); sleep(2)
+        shot("settings-app-changed")
+        XCTAssertNotEqual(before, s.value as? String)
+        app.terminate(); app.launch()
+        let a = app.switches["旧字体に変換"]
+        XCTAssertTrue(a.waitForExistence(timeout: 10))
+        XCTAssertEqual(a.value as? String, before == "1" ? "0" : "1", "アプリに伝わらない")
     }
 }
