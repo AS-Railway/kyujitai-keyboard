@@ -120,7 +120,7 @@ final class KeyboardViewController: UIInputViewController {
             self.barHeight.constant = on ? self.view.bounds.height : CandidateBar.height
         }
         for v in [bar, pad] { view.addSubview(v); v.translatesAutoresizingMaskIntoConstraints = false }
-        heightRule = view.heightAnchor.constraint(equalToConstant: 264)
+        heightRule = view.heightAnchor.constraint(equalToConstant: 270)
         heightRule.priority = .init(999)
         barHeight = bar.heightAnchor.constraint(equalToConstant: CandidateBar.height)
         padTop = pad.topAnchor.constraint(equalTo: view.topAnchor, constant: CandidateBar.height)
@@ -129,8 +129,8 @@ final class KeyboardViewController: UIInputViewController {
             bar.topAnchor.constraint(equalTo: view.topAnchor),
             bar.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             bar.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            pad.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 3),
-            pad.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -3),
+            pad.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 0),
+            pad.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: 0),
             pad.bottomAnchor.constraint(equalTo: view.bottomAnchor, constant: -2),
         ])
     }
@@ -163,7 +163,7 @@ final class KeyboardViewController: UIInputViewController {
 
     private func fitHeight() {
         guard heightRule != nil else { return }
-        let h: CGFloat = traitCollection.verticalSizeClass == .compact ? 206 : 264
+        let h: CGFloat = traitCollection.verticalSizeClass == .compact ? 206 : 270
         if heightRule.constant != h { heightRule.constant = h }
     }
 
@@ -195,7 +195,7 @@ final class KeyboardViewController: UIInputViewController {
             keys.append(k)
         }
         _ = sub("sf:arrow.right", 0, 0, name: "次の文字") { [weak self] in self?.advance() }
-        _ = sub("sf:arrow.uturn.backward", 0, 1, name: "もどす") { [weak self] in self?.undo() }
+        _ = sub("sf:arrow.counterclockwise", 0, 1, name: "もどす") { [weak self] in self?.undo() }
         let m1 = sub(mode.next.rawValue, 0, 2) { [weak self] in self.map { $0.change($0.mode.next) } }
         if !shared { m1.onHold = { [weak self] in self?.toggleMenu() } }
         globe?.removeFromSuperview(); globe = nil
@@ -211,7 +211,9 @@ final class KeyboardViewController: UIInputViewController {
         }
         let del = sub("sf:delete.left", 4, 0, name: "削除")
         del.onRepeat = { [weak self] n in self?.backspace(n) }
-        let sp = sub("空白", 4, 1) { [weak self] in self?.space() }
+        let sp = Key("空白", col: 4, row: 1, small: true)
+        sp.onTap = { [weak self] in self?.space() }
+        keys.append(sp)
         sp.onHold = {}
         sp.onDrag = { [weak self] n in self?.moveCursor(n) }
         spaceKey = sp
@@ -399,22 +401,37 @@ final class KeyboardViewController: UIInputViewController {
             }
         } else if p.documentContextBeforeInput?.last == "\n" {
             // 空の行を消して、一つ上の行の左端（続きを書く位置）へ
-            let line = p.documentContextBeforeInput?.dropLast().split(separator: "\n", omittingEmptySubsequences: false).last ?? ""
             p.deleteBackward()
-            p.adjustTextPosition(byCharacterOffset: -line.utf16.count)
+            later { [weak self] in self?.goLineStart(8) }
         } else if (p.documentContextAfterInput ?? "").isEmpty {
             p.deleteBackward()
         }
+    }
+
+    /// 行の左端までカーソルを動かす。一度に見える範囲は限られるので、くり返す。
+    private func goLineStart(_ tries: Int) {
+        let p = textDocumentProxy
+        guard tries > 0, comp.isEmpty, let line = p.documentContextBeforeInput?.split(separator: "\n", omittingEmptySubsequences: false).last, !line.isEmpty else { return }
+        lastEdit = Date()
+        p.adjustTextPosition(byCharacterOffset: -line.utf16.count)
+        later { [weak self] in self?.goLineStart(tries - 1) }
     }
 
     /// 相手のアプリで別の場所が押されたり、送信で欄が空になったりしたら、入力中の字を手放す
     override func textDidChange(_ textInput: UITextInput?) {
         super.textDidChange(textInput)
         overrideUserInterfaceStyle = textDocumentProxy.keyboardAppearance == .dark ? .dark : .unspecified
-        if Date().timeIntervalSince(lastEdit) > 0.6, !comp.isEmpty {
+        if Date().timeIntervalSince(lastEdit) > 0.6, !comp.isEmpty, !stillThere() {
             textDocumentProxy.unmarkText()
             reset()
         } else { updateTitles() }
+    }
+
+    /// 入力中の字が、まだカーソルの所にあるか
+    private func stillThere() -> Bool {
+        guard highlighted < 0 else { return Date().timeIntervalSince(lastEdit) < 2 }
+        return rtl ? textDocumentProxy.documentContextAfterInput?.hasPrefix(mirrored(comp)) == true
+                   : textDocumentProxy.documentContextBeforeInput?.hasSuffix(comp) == true
     }
 
     // MARK: キーの動き

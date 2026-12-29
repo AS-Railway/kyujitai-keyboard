@@ -8,7 +8,7 @@ enum Look {
 
 /// キー1個。見た目と、押したときの動きだけを持つ。指の動きは KeyPad がまとめて見る。
 final class Key: UIView {
-    let col: Int, row: Int, span: Int, isSub: Bool
+    let col: Int, row: Int, span: Int, isSub: Bool, small: Bool
     /// 並びは 中央・左・上・右・下
     var chars: [Character] = []
     var onInput: ((Int) -> Void)?
@@ -22,11 +22,11 @@ final class Key: UIView {
     var pressed = false { didSet { if pressed != oldValue { paint() } } }
     let label = UILabel()
 
-    init(_ title: String, col: Int, row: Int, span: Int = 1, sub: Bool = false) {
-        self.col = col; self.row = row; self.span = span; isSub = sub
+    init(_ title: String, col: Int, row: Int, span: Int = 1, sub: Bool = false, small: Bool = false) {
+        self.col = col; self.row = row; self.span = span; isSub = sub; self.small = sub || small
         super.init(frame: .zero)
         isUserInteractionEnabled = false
-        layer.cornerRadius = 7
+        layer.cornerRadius = 5.5
         layer.shadowColor = UIColor.black.cgColor
         layer.shadowOpacity = 0.3
         layer.shadowRadius = 0
@@ -47,7 +47,7 @@ final class Key: UIView {
             label.attributedText = NSAttributedString(attachment: a)
         } else {
             label.attributedText = nil
-            label.font = .systemFont(ofSize: isSub ? 16 : (title.count > 1 ? 18 : 24))
+            label.font = .systemFont(ofSize: small ? 16 : (title.count > 1 ? 18 : 24))
             label.text = title
         }
     }
@@ -58,7 +58,7 @@ final class Key: UIView {
     override func layoutSubviews() {
         super.layoutSubviews()
         label.frame = bounds.insetBy(dx: 2, dy: 0)
-        layer.shadowPath = UIBezierPath(roundedRect: bounds, cornerRadius: 7).cgPath
+        layer.shadowPath = UIBezierPath(roundedRect: bounds, cornerRadius: 5.5).cgPath
     }
 }
 
