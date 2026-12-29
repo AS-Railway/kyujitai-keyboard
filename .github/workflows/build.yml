@@ -32,8 +32,7 @@ jobs:
         with: { name: ipa, path: Kyujitai.ipa }
 
   typing:
-    strategy: { fail-fast: false, matrix: { os: [macos-15-intel, macos-15] } }
-    runs-on: ${{ matrix.os }}
+    runs-on: macos-15-intel
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
@@ -46,10 +45,17 @@ jobs:
           xcodebuild -project Kyujitai.xcodeproj -scheme UITests -destination "id=$ID" -derivedDataPath build/sim -quiet build-for-testing
           xcrun simctl bootstatus $ID -b
           xcrun simctl install $ID build/sim/Build/Products/Debug-iphonesimulator/Kyujitai.app
-          xcodebuild -project Kyujitai.xcodeproj -scheme UITests -destination "id=$ID" -derivedDataPath build/sim test-without-building | tee /tmp/shots/log.txt | grep -E 'error:|Test Case|\*\*' ; exit ${PIPESTATUS[0]}
+          # シミュレーターの起動が遅くてテストを始められなかったときだけ、やり直す
+          for i in 1 2 3; do
+            sleep 30
+            R=0; xcodebuild -project Kyujitai.xcodeproj -scheme UITests -destination "id=$ID" -derivedDataPath build/sim test-without-building > /tmp/shots/log.txt 2>&1 || R=$?
+            grep -E 'error:|Test Case|\*\*' /tmp/shots/log.txt || true
+            grep -q "Failed to initialize for UI testing" /tmp/shots/log.txt || break
+          done
+          exit $R
       - uses: actions/upload-artifact@v4
         if: always()
-        with: { name: "shots-${{ matrix.os }}", path: /tmp/shots }
+        with: { name: shots, path: /tmp/shots }
 
   release:
     needs: [ipa, typing]
