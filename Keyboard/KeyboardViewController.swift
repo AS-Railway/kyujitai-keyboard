@@ -415,8 +415,9 @@ final class KeyboardViewController: UIInputViewController {
         guard tries > 0, comp.isEmpty, lastEdit == stamp else { return }
         if let line = p.documentContextBeforeInput?.split(separator: "\n", omittingEmptySubsequences: false).last, !line.isEmpty {
             p.adjustTextPosition(byCharacterOffset: -line.utf16.count)
-        }
-        later { [weak self] in self?.goLineStart(tries - 1, stamp) }
+            // 古い返事を見て動かしすぎないよう、長めに待ってから残りを確かめる
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { [weak self] in self?.goLineStart(tries - 1, stamp) }
+        } else { later { [weak self] in self?.goLineStart(tries - 1, stamp) } }
     }
 
     /// 相手のアプリで別の場所が押されたり、送信で欄が空になったりしたら、入力中の字を手放す
