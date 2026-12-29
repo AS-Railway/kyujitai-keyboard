@@ -50,16 +50,17 @@ final class TypingTests: XCTestCase {
     func showKeyboard() {
         field.tap()
         // 地球儀キーで、このキーボードが出るまで切り替える
-        for _ in 0..<5 {
+        for _ in 0..<10 {
             // 読み込み中は、iOSが純正の見た目を仮に出す。このキーボードにしかない「もどす」を待つ。
             if key("もどす").waitForExistence(timeout: 12) { sleep(1); shot("open"); return }
             // 英語の純正キーボードが初回に出す案内を閉じる
             let tip = app.buttons["Continue"].firstMatch
             if tip.exists { tip.tap(); sleep(2) }
             // 遅い機械では、切り替え中にキーボードが閉じることがある。落ちたときは記録から分かる。
-            if !app.keyboards.firstMatch.exists, !app.buttons["Next keyboard"].exists { shot("closed"); print("closed: \(app.state.rawValue)"); field.tap(); continue }
             let g = app.buttons["Next keyboard"].firstMatch
-            if g.exists { g.tap() }
+            if !g.exists { shot("closed"); print("closed: \(Date())"); field.tap(); continue }
+            // 押す直前にボタンが消えても止まらないよう、場所で押す
+            app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: 43, dy: app.frame.maxY - 35)).tap()
         }
         shot("not-open"); print(app.debugDescription); XCTFail("キーボードが出ない")
     }

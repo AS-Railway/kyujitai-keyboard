@@ -58,7 +58,7 @@ jobs:
           done
           # キーボードやアプリが落ちた記録を集める。1つでもあれば失敗にする
           find ~/Library/Logs/DiagnosticReports -name 'Kyujitai*' -exec cp {} /tmp/shots/ \; || true
-          xcrun simctl spawn $ID log show --last 25m --style compact --predicate 'process BEGINSWITH "Kyujitai" OR (eventMessage CONTAINS "app.kyujitai.kb" AND (process == "SpringBoard" OR process == "runningboardd"))' 2>/dev/null | tail -4000 > /tmp/shots/system.txt || true
+          xcrun simctl spawn $ID log show --last 25m --style compact --predicate '(process BEGINSWITH "Kyujitai" OR (eventMessage CONTAINS "app.kyujitai.kb.keyboard" AND process == "runningboardd")) AND NOT (subsystem BEGINSWITH "com.apple.dt.xctest") AND NOT (subsystem CONTAINS[c] "accessibility")' 2>/dev/null | gzip > /tmp/shots/system.txt.gz || true
           if ls /tmp/shots/Kyujitai* 2>/dev/null; then echo "error: 落ちた記録がある"; R=1; fi
           exit $R
       - uses: actions/upload-artifact@v4
