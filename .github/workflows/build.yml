@@ -52,7 +52,9 @@ jobs:
             R=0; xcodebuild -project Kyujitai.xcodeproj -scheme UITests -destination "id=$ID" -derivedDataPath build/sim -only-testing:UITests/TypingTests/${{ matrix.test }} test-without-building > /tmp/shots/log.txt 2>&1 || R=$?
             grep -E 'error:|Test Case|\*\*' /tmp/shots/log.txt || true
             grep -q 'Executed 1 test' /tmp/shots/log.txt || R=1
-            grep -q "Failed to initialize for UI testing" /tmp/shots/log.txt || break
+            # テストが始まっていれば、結果が何であれやり直さない
+            grep -q "^Test Case .* started" /tmp/shots/log.txt && break
+            echo "テストが始まらなかったので、やり直す（$i 回目）"
           done
           # キーボードやアプリが落ちた記録を集める。1つでもあれば失敗にする
           find ~/Library/Logs/DiagnosticReports -name 'Kyujitai*' -exec cp {} /tmp/shots/ \; || true
