@@ -74,6 +74,8 @@ final class KeyboardViewController: UIInputViewController {
     private var showingFaces = false
     private var cycle: (key: Int, index: Int)?
     private var lastEdit = Date.distantPast
+    /// 直前の削除で行が空になったときの、その時刻
+    private var emptiedAt: Date?
     /// 直前の確定。左上の下の矢印で読みに戻せる。
     private var last: (reading: String, written: String)?
     /// 変換を始めたとき、カーソルのすぐ右にあった英数字の数
@@ -387,6 +389,9 @@ final class KeyboardViewController: UIInputViewController {
     }
 
     private func deleteOne() {
+        // 行の最後の1字を消したあと、iOSは消した字を返し続けることがある。直前に空にした行かどうかは、自分で覚えておく。
+        let emptied = emptiedAt == lastEdit
+        emptiedAt = nil
         lastEdit = Date()
         let p = textDocumentProxy
         guard rtl, (p.selectedText ?? "").isEmpty else { p.deleteBackward(); return }
@@ -394,6 +399,9 @@ final class KeyboardViewController: UIInputViewController {
             // 最後に書いた字は、カーソルの右にある。英数字の列なら、その右端の字。
             let run = after.prefix(while: isHalf).count
             let n = run > 1 ? run : String(c).utf16.count
+            let left = p.documentContextBeforeInput ?? "", line = after.prefix { $0 != "\n" }
+            if run <= 1, line.count == 1, left.isEmpty || left.last == "\n" { emptiedAt = lastEdit }
+            trace("delete right, line \(line.utf16.count), before \(left.utf16.count), emptied \(emptiedAt != nil)")
             p.adjustTextPosition(byCharacterOffset: n)
             later {
                 p.deleteBackward()
@@ -401,7 +409,7 @@ final class KeyboardViewController: UIInputViewController {
             }
         } else {
             // 空の行では、前の文字が「改行」か「何もない」と返ってくる
-            let before = p.documentContextBeforeInput ?? "", emptyLine = before.isEmpty || before.last == "\n"
+            let before = p.documentContextBeforeInput ?? "", emptyLine = emptied || before.isEmpty || before.last == "\n"
             p.deleteBackward()
             // 空の行を消したら、一つ上の行の左端（続きを書く位置）へ
             trace("delete at line end, before \(before.utf16.count), emptyLine \(emptyLine)")
