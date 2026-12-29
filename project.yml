@@ -4,8 +4,8 @@ options:
 settings:
   base:
     SWIFT_VERSION: "5.0"
-    MARKETING_VERSION: "0.1"
-    CURRENT_PROJECT_VERSION: "1"
+    MARKETING_VERSION: "0.2"
+    CURRENT_PROJECT_VERSION: "2"
     TARGETED_DEVICE_FAMILY: "1,2"
 targets:
   Kyujitai:
@@ -13,10 +13,14 @@ targets:
     platform: iOS
     sources:
       - App
+      - Shared/Settings.swift
       - path: Keyboard/Data/license.txt
         buildPhase: resources
     dependencies: [{ target: KyujitaiKeyboard }]
     settings: { base: { PRODUCT_BUNDLE_IDENTIFIER: app.kyujitai.kb } }
+    entitlements:
+      path: build/App.entitlements
+      properties: { com.apple.security.application-groups: [group.app.kyujitai.kb] }
     info:
       path: build/App-Info.plist
       properties:
@@ -29,6 +33,9 @@ targets:
     platform: iOS
     sources: [Keyboard, Shared]
     settings: { base: { PRODUCT_BUNDLE_IDENTIFIER: app.kyujitai.kb.keyboard, APPLICATION_EXTENSION_API_ONLY: "YES" } }
+    entitlements:
+      path: build/Keyboard.entitlements
+      properties: { com.apple.security.application-groups: [group.app.kyujitai.kb] }
     info:
       path: build/Keyboard-Info.plist
       properties:
@@ -43,3 +50,15 @@ targets:
             PrefersRightToLeft: false
             PrimaryLanguage: ja
             RequestsOpenAccess: false
+  UITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources: [UITests]
+    dependencies: [{ target: Kyujitai }]
+    settings: { base: { PRODUCT_BUNDLE_IDENTIFIER: app.kyujitai.kb.uitests, GENERATE_INFOPLIST_FILE: "YES" } }
+schemes:
+  Kyujitai:
+    build: { targets: { Kyujitai: all } }
+  UITests:
+    build: { targets: { Kyujitai: all, UITests: [test] } }
+    test: { targets: [UITests] }

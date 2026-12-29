@@ -1,6 +1,6 @@
 name: build
 on:
-  push: { branches: [main] }
+  push:
   workflow_dispatch:
 permissions: { contents: write }
 jobs:
@@ -21,10 +21,49 @@ jobs:
         run: |
           mkdir Payload
           cp -R build/dd/Build/Products/Release-iphoneos/Kyujitai.app Payload/
-          ls Payload/Kyujitai.app/PlugIns/KyujitaiKeyboard.appex
+          A=Payload/Kyujitai.app
+          ls $A $A/PlugIns/KyujitaiKeyboard.appex
+          test -f $A/Settings.bundle/Root.plist
+          # 設定の共有に必要な権利だけを書き込む（本当の署名はSideloadlyが行う）
+          codesign -f -s - --entitlements build/Keyboard.entitlements $A/PlugIns/KyujitaiKeyboard.appex
+          codesign -f -s - --entitlements build/App.entitlements $A
+          codesign -d --entitlements - $A $A/PlugIns/KyujitaiKeyboard.appex
           zip -qry Kyujitai.ipa Payload
+      - uses: actions/upload-artifact@v4
+        with: { name: ipa, path: Kyujitai.ipa }
+
+  typing:
+    runs-on: macos-15-intel
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - name: シミュレーターで打つ
+        run: |
+          which xcodegen || brew install xcodegen
+          xcodegen
+          mkdir -p /tmp/shots
+          ID=$(xcrun simctl list devices available -j | python3 -c "import json,sys; d=json.load(sys.stdin)['devices']; print([x['udid'] for k in sorted(d) if 'iOS' in k for x in d[k] if x['name'].startswith('iPhone')][-1])")
+          xcrun simctl boot $ID & 
+          xcodebuild -project Kyujitai.xcodeproj -scheme UITests -destination "id=$ID" -derivedDataPath build/sim -quiet build-for-testing
+          xcrun simctl bootstatus $ID -b
+          xcrun simctl install $ID build/sim/Build/Products/Debug-iphonesimulator/Kyujitai.app
+          xcrun simctl spawn $ID defaults write -g AppleKeyboards -array app.kyujitai.kb.keyboard
+          xcrun simctl spawn $ID defaults write com.apple.Preferences DidShowContinuousPathIntroduction -bool true
+          xcrun simctl shutdown $ID; xcrun simctl boot $ID; xcrun simctl bootstatus $ID -b
+          xcodebuild -project Kyujitai.xcodeproj -scheme UITests -destination "id=$ID" -derivedDataPath build/sim test-without-building | tee /tmp/shots/log.txt | grep -E 'error:|Test Case|\*\*' ; exit ${PIPESTATUS[0]}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: shots, path: /tmp/shots }
+
+  release:
+    needs: [ipa, typing]
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { name: ipa }
       - name: 配布ページに置く
-        env: { GH_TOKEN: "${{ github.token }}" }
+        env: { GH_TOKEN: "${{ github.token }}", GH_REPO: "${{ github.repository }}" }
         run: |
           gh release view latest >/dev/null 2>&1 || gh release create latest --title 旧字体キーボード --notes "署名なしのIPA。Sideloadlyなどで自分のApple IDで署名して入れる。"
           gh release upload latest Kyujitai.ipa --clobber

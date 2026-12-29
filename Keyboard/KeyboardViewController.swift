@@ -1,7 +1,7 @@
 import UIKit
 
-private enum Mode: String, CaseIterable {
-    case kana = "あいう", abc = "ABC", num = "123"
+private enum Mode: String {
+    case kana = "あいう", abc = "ABC", num = "☆123"
     /// 並びは 中央・左・上・右・下
     var layout: [String] {
         switch self {
@@ -11,6 +11,26 @@ private enum Mode: String, CaseIterable {
         case .num: return ["1☆♪→", "2￥$€", "3%°#", "4○*・", "5+×÷", "6<=>", "7「」:", "8〒々〆", "9^|\\", "()[]", "0〜…", ".,-/"]
         }
     }
+    /// 同じキーを続けて押したときの順番
+    func ring(_ key: Int) -> [Character] {
+        switch (self, key) {
+        case (.kana, 0): return Array("あいうえおぁぃぅぇぉ")
+        case (.kana, 3): return Array("たちつてとっ")
+        case (.kana, 7): return Array("やゆよゃゅょ")
+        case (.kana, 10): return Array("わをんゎー〜")
+        case (.abc, 1...8): return Array(layout[key] + layout[key].uppercased())
+        default: return Array(layout[key])
+        }
+    }
+    func title(_ key: Int) -> String {
+        let s = layout[key]
+        switch self {
+        case .kana: return key == 11 ? "、。?!" : String(s.prefix(1))
+        case .abc: return s.uppercased()
+        case .num: return key == 9 ? "()[]" : key == 11 ? ".,-/" : String(s.prefix(1))
+        }
+    }
+    var next: Mode { self == .kana ? .abc : self == .abc ? .num : .kana }
 }
 
 private let modifiers: [Character: Character] = {
@@ -23,288 +43,351 @@ private let modifiers: [Character: Character] = {
     return m
 }()
 
-private let keyColor = UIColor { $0.userInterfaceStyle == .dark ? UIColor(white: 0.42, alpha: 1) : .white }
-private let subColor = UIColor { $0.userInterfaceStyle == .dark ? UIColor(white: 0.27, alpha: 1) : UIColor(red: 0.67, green: 0.70, blue: 0.75, alpha: 1) }
-private let red = UIColor(red: 0.85, green: 0.16, blue: 0.11, alpha: 1)
+private let faces = ["(^_^)", "(^^)", "(^o^)", "(^^;", "(T_T)", "(>_<)", "(-_-)", "(´・ω・`)", "(*^^*)", "m(_ _)m", "(´∀｀)", "( ;∀;)", "Σ(・□・;)", "(ﾟ∀ﾟ)", "\\(^o^)/", "orz"]
 
-/// フリックできるキー
-private final class KeyView: UIControl {
-    let label = UILabel()
-    var chars: [Character] = []
-    var onInput: ((Character, Bool) -> Void)?
-    var onTap: (() -> Void)?
-    var onPress: (() -> Void)?
-    private var start = CGPoint.zero
-    private var dir = 0
-    private let title: String
-    private var timer: Timer?
-
-    init(_ title: String, chars: [Character] = [], sub: Bool = false) {
-        self.title = title
-        self.chars = chars
-        super.init(frame: .zero)
-        backgroundColor = sub ? subColor : keyColor
-        layer.cornerRadius = 6
-        label.text = title
-        label.textAlignment = .center
-        label.numberOfLines = 2
-        label.adjustsFontSizeToFitWidth = true
-        label.minimumScaleFactor = 0.5
-        label.font = .systemFont(ofSize: sub || title.count > 1 ? 16 : 23)
-        label.layer.cornerRadius = 6
-        label.clipsToBounds = true
-        addSubview(label)
-        isAccessibilityElement = true
-        accessibilityTraits = .keyboardKey
-        accessibilityLabel = title
-    }
-    required init?(coder: NSCoder) { fatalError() }
-
-    override func layoutSubviews() { super.layoutSubviews(); label.frame = bounds }
-
-    private func direction(_ p: CGPoint) -> Int {
-        let x = p.x - start.x, y = p.y - start.y
-        if hypot(x, y) < 16 { return 0 }
-        return abs(x) > abs(y) ? (x < 0 ? 1 : 3) : (y < 0 ? 2 : 4)
-    }
-    private func show(_ on: Bool) {
-        guard !chars.isEmpty else { alpha = on ? 0.6 : 1; return }
-        label.backgroundColor = on ? red : .clear
-        label.textColor = on ? .white : .label
-        label.text = on ? (dir < chars.count ? String(chars[dir]) : "") : title
-    }
-    override func beginTracking(_ touch: UITouch, with event: UIEvent?) -> Bool {
-        start = touch.location(in: self); dir = 0; show(true)
-        if let f = onPress {
-            f()
-            timer = Timer.scheduledTimer(withTimeInterval: 0.42, repeats: false) { [weak self] _ in
-                self?.timer = Timer.scheduledTimer(withTimeInterval: 0.08, repeats: true) { _ in f() }
-            }
-        }
-        return true
-    }
-    override func continueTracking(_ touch: UITouch, with event: UIEvent?) -> Bool {
-        let d = direction(touch.location(in: self))
-        if d != dir { dir = d; show(true) }
-        return true
-    }
-    override func endTracking(_ touch: UITouch?, with event: UIEvent?) {
-        stop()
-        if chars.isEmpty { onTap?() } else if dir < chars.count { onInput?(chars[dir], dir > 0) }
-    }
-    override func cancelTracking(with event: UIEvent?) { stop() }
-    private func stop() { timer?.invalidate(); timer = nil; show(false) }
-    override func accessibilityActivate() -> Bool {
-        if let c = chars.first { onInput?(c, false) } else { onPress?(); onTap?() }
-        return true
+/// 指の動きと変換の両方から触る値
+private final class Shared<T> {
+    private let lock = NSLock()
+    private var v: T
+    init(_ v: T) { self.v = v }
+    var value: T {
+        get { lock.lock(); defer { lock.unlock() }; return v }
+        set { lock.lock(); v = newValue; lock.unlock() }
     }
 }
 
+private struct Shown { let show: String, raw: String, used: Int }
+
 final class KeyboardViewController: UIInputViewController {
+    // 変換は時間がかかるので、指の動きを止めないよう別の列で行う
+    private let queue = DispatchQueue(label: "convert", qos: .userInteractive)
+    private let wanted = Shared("")
     private var engine: Engine?
     private var kyujitai: Kyujitai?
+
     private var mode = Mode.kana
-    private var upper = false
     private var comp = ""
-    private var cands: [(show: String, used: Int)] = []
+    private var cands: [Shown] = []
+    /// cands がどの読みの候補か
+    private var candsFor = ""
     private var highlighted = -1
-    /// 右から読むモードで、まだ左端へ戻していない英数字の数
-    private var asciiRun = 0
-    private var cycle: (key: Int, index: Int, time: Date)?
+    private var showingFaces = false
+    private var cycle: (key: Int, index: Int)?
+    private var lastEdit = Date.distantPast
+    /// 直前の確定。左上の下の矢印で読みに戻せる。
+    private var last: (reading: String, written: String)?
+    /// 変換を始めたとき、カーソルのすぐ右にあった英数字の数
+    private var asciiAfter = 0
 
-    private let store = UserDefaults.standard
-    private var rtl: Bool { !store.bool(forKey: "ltr") }
-    private var old: Bool { !store.bool(forKey: "new") }
-    private var flickOnly: Bool { store.bool(forKey: "flick") }
+    private var rtl = true, old = true, flickOnly = false, shared = false
+    private var learned: [String: [String]] = [:]
+    private var userWords: [String: [String]] = [:]
 
-    private let reading = UILabel()
-    private let toggles = UIStackView()
-    private let candScroll = UIScrollView()
-    private let candStack = UIStackView()
-    private let pad = UIView()
-    private var keys: [(view: KeyView, col: Int, row: Int, span: Int)] = []
+    private let bar = CandidateBar()
+    private let pad = KeyPad()
+    private let menu = UIStackView()
+    private var globe: UIButton?
+    private var heightRule: NSLayoutConstraint!
+    private var padTop: NSLayoutConstraint!
+    private var barHeight: NSLayoutConstraint!
+    private var modKey: Key?, spaceKey: Key?, enterKey: Key?
 
     // MARK: 画面
 
     override func viewDidLoad() {
         super.viewDidLoad()
         let b = Bundle(for: KeyboardViewController.self)
-        if let d = b.url(forResource: "dict", withExtension: "txt"), let c = b.url(forResource: "connect", withExtension: "bin") {
-            engine = try? Engine(dictURL: d, connURL: c)
+        queue.async { [weak self] in
+            guard let self else { return }
+            if let d = b.url(forResource: "dict", withExtension: "txt"), let c = b.url(forResource: "connect", withExtension: "bin") {
+                self.engine = try? Engine(dictURL: d, connURL: c)
+            }
+            if let u = b.url(forResource: "kyujitai", withExtension: "json"), let d = try? Data(contentsOf: u) {
+                self.kyujitai = try? JSONDecoder().decode(Kyujitai.self, from: d)
+            }
         }
-        if let u = b.url(forResource: "kyujitai", withExtension: "json"), let d = try? Data(contentsOf: u) {
-            kyujitai = try? JSONDecoder().decode(Kyujitai.self, from: d)
+        learned = UserDefaults.standard.dictionary(forKey: "learned") as? [String: [String]] ?? [:]
+        requestSupplementaryLexicon { [weak self] lexicon in
+            var w: [String: [String]] = [:]
+            for e in lexicon.entries where e.userInput != e.documentText { w[e.userInput, default: []].append(e.documentText) }
+            DispatchQueue.main.async { self?.userWords = w }
         }
-        reading.font = .systemFont(ofSize: 17, weight: .semibold)
-        reading.lineBreakMode = .byTruncatingHead
-        toggles.spacing = 6
-        candStack.spacing = 0
-        candScroll.showsHorizontalScrollIndicator = false
-        candScroll.addSubview(candStack)
-        for v in [reading, toggles, candScroll, pad] { view.addSubview(v); v.translatesAutoresizingMaskIntoConstraints = false }
-        candStack.translatesAutoresizingMaskIntoConstraints = false
-        reading.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        let height = view.heightAnchor.constraint(equalToConstant: 296)
-        height.priority = .init(999)
+        bar.onChoose = { [weak self] i in self?.choose(i) }
+        bar.onExpand = { [weak self] on in
+            guard let self else { return }
+            self.pad.isHidden = on
+            self.globe?.isHidden = on
+            self.barHeight.constant = on ? self.view.bounds.height : CandidateBar.height
+        }
+        for v in [bar, pad] { view.addSubview(v); v.translatesAutoresizingMaskIntoConstraints = false }
+        heightRule = view.heightAnchor.constraint(equalToConstant: 264)
+        heightRule.priority = .init(999)
+        barHeight = bar.heightAnchor.constraint(equalToConstant: CandidateBar.height)
+        padTop = pad.topAnchor.constraint(equalTo: view.topAnchor, constant: CandidateBar.height)
         NSLayoutConstraint.activate([
-            height,
-            reading.topAnchor.constraint(equalTo: view.topAnchor, constant: 4),
-            reading.heightAnchor.constraint(equalToConstant: 32),
-            reading.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 12),
-            toggles.centerYAnchor.constraint(equalTo: reading.centerYAnchor),
-            toggles.leadingAnchor.constraint(greaterThanOrEqualTo: reading.trailingAnchor, constant: 8),
-            toggles.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -8),
-            candScroll.topAnchor.constraint(equalTo: reading.bottomAnchor),
-            candScroll.heightAnchor.constraint(equalToConstant: 42),
-            candScroll.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-            candScroll.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            candStack.topAnchor.constraint(equalTo: candScroll.contentLayoutGuide.topAnchor),
-            candStack.bottomAnchor.constraint(equalTo: candScroll.contentLayoutGuide.bottomAnchor),
-            candStack.leadingAnchor.constraint(equalTo: candScroll.contentLayoutGuide.leadingAnchor),
-            candStack.trailingAnchor.constraint(equalTo: candScroll.contentLayoutGuide.trailingAnchor),
-            candStack.heightAnchor.constraint(equalTo: candScroll.frameLayoutGuide.heightAnchor),
-            pad.topAnchor.constraint(equalTo: candScroll.bottomAnchor, constant: 4),
-            pad.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 4),
-            pad.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -4),
-            pad.bottomAnchor.constraint(equalTo: view.bottomAnchor, constant: -4),
+            heightRule, barHeight, padTop,
+            bar.topAnchor.constraint(equalTo: view.topAnchor),
+            bar.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            bar.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            pad.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 3),
+            pad.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -3),
+            pad.bottomAnchor.constraint(equalTo: view.bottomAnchor, constant: -2),
         ])
-        buildKeys()
-        refresh()
     }
 
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
-        comp = ""; asciiRun = 0; cycle = nil
+        loadSettings()
+        reset()
+        fitHeight()
         buildKeys()
-        refresh()
+    }
+
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        // 画面の端のキーだけ反応が遅れるのを防ぐ
+        view.window?.gestureRecognizers?.forEach { $0.delaysTouchesBegan = false }
+    }
+
+    override func viewWillDisappear(_ animated: Bool) {
+        super.viewWillDisappear(animated)
+        if !comp.isEmpty { textDocumentProxy.unmarkText() }
+        reset()
+        pad.cancelAll()
+    }
+
+    override func traitCollectionDidChange(_ previous: UITraitCollection?) {
+        super.traitCollectionDidChange(previous)
+        fitHeight()
+    }
+
+    private func fitHeight() {
+        guard heightRule != nil else { return }
+        let h: CGFloat = traitCollection.verticalSizeClass == .compact ? 206 : 264
+        if heightRule.constant != h { heightRule.constant = h }
+    }
+
+    private func reset() {
+        comp = ""; cands = []; candsFor = ""; highlighted = -1; cycle = nil; last = nil; showingFaces = false
+        bar.show([])
+        updateTitles()
+    }
+
+    private func buildKeys() {
+        var keys: [Key] = []
+        func sub(_ t: String, _ col: Int, _ row: Int, _ span: Int = 1, name: String? = nil, _ f: (() -> Void)? = nil) -> Key {
+            let k = Key(t, col: col, row: row, span: span, sub: true)
+            k.accessibilityLabel = name; k.onTap = f
+            keys.append(k); return k
+        }
+        modKey = nil
+        for (i, s) in mode.layout.enumerated() {
+            let col = i % 3 + 1, row = i / 3
+            if s.isEmpty {
+                let k = Key("", col: col, row: row)
+                k.onTap = { [weak self] in self?.modify() }
+                keys.append(k); modKey = k
+                continue
+            }
+            let k = Key(mode.title(i), col: col, row: row)
+            k.chars = Array(s)
+            k.onInput = { [weak self] d in self?.input(i, d) }
+            keys.append(k)
+        }
+        _ = sub("sf:arrow.right", 0, 0, name: "次の文字") { [weak self] in self?.advance() }
+        _ = sub("sf:arrow.uturn.backward", 0, 1, name: "もどす") { [weak self] in self?.undo() }
+        let m1 = sub(mode.next.rawValue, 0, 2) { [weak self] in self.map { $0.change($0.mode.next) } }
+        if !shared { m1.onHold = { [weak self] in self?.toggleMenu() } }
+        globe?.removeFromSuperview(); globe = nil
+        if needsInputModeSwitchKey {
+            let k = sub("sf:globe", 0, 3, name: "次のキーボード")
+            let g = UIButton()
+            g.addTarget(self, action: #selector(handleInputModeList(from:with:)), for: .allTouchEvents)
+            g.accessibilityLabel = "次のキーボード"
+            view.addSubview(g); globe = g
+            k.onTap = { [weak self] in self?.advanceToNextInputMode() }
+        } else {
+            _ = sub(mode.next.next.rawValue, 0, 3) { [weak self] in self.map { $0.change($0.mode.next.next) } }
+        }
+        let del = sub("sf:delete.left", 4, 0, name: "削除")
+        del.onRepeat = { [weak self] n in self?.backspace(n) }
+        let sp = sub("空白", 4, 1) { [weak self] in self?.space() }
+        sp.onHold = {}
+        sp.onDrag = { [weak self] n in self?.moveCursor(n) }
+        spaceKey = sp
+        enterKey = sub("改行", 4, 2, 2) { [weak self] in self?.enter() }
+        pad.setKeys(keys)
+        updateTitles()
+        view.setNeedsLayout()
     }
 
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
-        let w = pad.bounds.width / 5, h = pad.bounds.height / 4
-        for k in keys {
-            k.view.frame = CGRect(x: CGFloat(k.col) * w, y: CGFloat(k.row) * h, width: w, height: h * CGFloat(k.span)).insetBy(dx: 3, dy: 3)
-        }
+        globe?.frame = CGRect(x: pad.frame.minX, y: pad.frame.minY + pad.bounds.height * 3 / 4, width: pad.bounds.width / 5, height: pad.bounds.height / 4)
     }
 
-    private func buildKeys() {
-        keys.forEach { $0.view.removeFromSuperview() }
-        keys = []
-        func add(_ v: KeyView, _ col: Int, _ row: Int, _ span: Int = 1) { pad.addSubview(v); keys.append((v, col, row, span)) }
-        func sub(_ t: String, _ col: Int, _ row: Int, _ span: Int = 1, _ f: @escaping () -> Void) {
-            let v = KeyView(t, sub: true); v.onTap = f; add(v, col, row, span)
+    private func updateTitles() {
+        let busy = !comp.isEmpty
+        modKey?.set(mode == .kana ? (busy ? "小゛゜" : "^_^") : "a/A")
+        spaceKey?.set(busy ? "次候補" : "空白")
+        if busy { enterKey?.set("確定"); enterKey?.tint = nil } else {
+            let names: [UIReturnKeyType: String] = [.go: "開く", .google: "検索", .yahoo: "検索", .search: "検索", .send: "送信", .next: "次へ", .done: "完了", .join: "接続", .route: "経路", .continue: "続ける"]
+            let t = textDocumentProxy.returnKeyType ?? .default
+            enterKey?.set(names[t] ?? "改行")
+            enterKey?.tint = names[t] == nil || t == .next ? nil : Look.select
         }
-        for (i, s) in mode.layout.enumerated() {
-            let col = i % 3 + 1, row = i / 3
-            if s.isEmpty {
-                if mode == .kana { sub("゛゜小", col, row) { [weak self] in self?.modify() } }
-                else { sub(upper ? "A→a" : "a→A", col, row) { [weak self] in self?.upper.toggle(); self?.buildKeys() } }
-                continue
-            }
-            let text = mode == .abc && upper ? s.uppercased() : s
-            let title = mode == .abc ? String(text.prefix(4)) : (mode == .kana && i == 11 ? "、。?!" : String(text.prefix(1)))
-            let v = KeyView(title, chars: Array(text))
-            v.onInput = { [weak self] c, flicked in self?.input(c, key: i, flicked: flicked) }
-            add(v, col, row)
-        }
-        let others = Mode.allCases.filter { $0 != mode }
-        sub("→", 0, 0) { [weak self] in self?.advance() }
-        for (i, m) in others.enumerated() { sub(m.rawValue, 0, i + 1) { [weak self] in self?.mode = m; self?.cycle = nil; self?.buildKeys() } }
-        if needsInputModeSwitchKey {
-            let g = KeyView("🌐", sub: true)
-            g.addTarget(self, action: #selector(handleInputModeList(from:with:)), for: .allTouchEvents)
-            add(g, 0, 3)
-        } else {
-            sub("閉じる", 0, 3) { [weak self] in self?.dismissKeyboard() }
-        }
-        let del = KeyView("⌫", sub: true)
-        del.onPress = { [weak self] in self?.backspace() }
-        add(del, 4, 0)
-        sub("空白", 4, 1) { [weak self] in self?.space() }
-        sub("改行\n確定", 4, 2, 2) { [weak self] in self?.enter() }
-        view.setNeedsLayout()
+        pad.refreshAccessibility()
     }
 
-    private func pill(_ title: String, _ on: Bool, _ key: String) -> UIButton {
-        let b = UIButton(type: .system)
-        var c = UIButton.Configuration.filled()
-        c.title = title
-        c.baseBackgroundColor = on ? red : subColor
-        c.baseForegroundColor = on ? .white : .label
-        c.contentInsets = .init(top: 5, leading: 9, bottom: 5, trailing: 9)
-        c.titleTextAttributesTransformer = .init { var a = $0; a.font = UIFont.systemFont(ofSize: 13, weight: .semibold); return a }
-        b.configuration = c
-        b.setContentCompressionResistancePriority(.required, for: .horizontal)
-        b.addAction(UIAction { [weak self] _ in
-            guard let self else { return }
-            self.settle()
-            self.store.set(!self.store.bool(forKey: key), forKey: key)
-            self.cycle = nil
-            self.refresh()
-        }, for: .touchUpInside)
-        return b
+    // MARK: 設定
+
+    private func loadSettings() {
+        let s = Settings.shared(), own = UserDefaults.standard
+        shared = s != nil
+        func value(_ k: String) -> Bool { ((s?[k] ?? (s == nil ? own.object(forKey: k) : nil)) as? Bool) ?? Settings.defaults[k]! }
+        rtl = value("rtl"); old = value("old"); flickOnly = value("flick")
+        menu.removeFromSuperview()
     }
 
-    private func refresh() {
-        reading.text = comp
-        toggles.arrangedSubviews.forEach { $0.removeFromSuperview() }
-        for b in [pill("右から", rtl, "ltr"), pill("旧字体", old, "new"), pill("フリックのみ", flickOnly, "flick")] { toggles.addArrangedSubview(b) }
-        highlighted = -1
-        cands = []
-        if !comp.isEmpty {
-            var seen = Set<String>()
-            for c in engine?.candidates(comp) ?? [Candidate(text: comp, used: comp.count)] {
-                let s = old ? kyujitai?.map(c.text) ?? c.text : c.text
-                if seen.insert("\(c.used)\t\(s)").inserted { cands.append((s, c.used)) }
-            }
-        }
-        drawCandidates()
-        candScroll.contentOffset = .zero
-    }
-
-    private func drawCandidates() {
-        candStack.arrangedSubviews.forEach { $0.removeFromSuperview() }
-        for (i, c) in cands.enumerated() {
+    /// 「設定」アプリの値が読めないときの予備。左下の文字切り替えキーを長押しすると出る。
+    private func toggleMenu() {
+        if menu.superview != nil { menu.removeFromSuperview(); return }
+        menu.arrangedSubviews.forEach { $0.removeFromSuperview() }
+        menu.distribution = .fillEqually
+        menu.backgroundColor = .secondarySystemBackground
+        for (k, t, v) in [("rtl", "右から", rtl), ("old", "旧字体", old), ("flick", "フリックのみ", flickOnly)] {
             let b = UIButton(type: .system)
-            var g = UIButton.Configuration.plain()
-            g.title = c.show
-            g.baseForegroundColor = i == highlighted ? .white : .label
-            g.background.backgroundColor = i == highlighted ? red : .clear
-            g.contentInsets = .init(top: 0, leading: 13, bottom: 0, trailing: 13)
-            g.titleTextAttributesTransformer = .init { var a = $0; a.font = UIFont.systemFont(ofSize: 20); return a }
-            b.configuration = g
-            b.addAction(UIAction { [weak self] _ in self?.choose(i) }, for: .touchUpInside)
-            candStack.addArrangedSubview(b)
+            b.setTitle((v ? "✓ " : "") + t, for: .normal)
+            b.addAction(UIAction { [weak self] _ in
+                UserDefaults.standard.set(!v, forKey: k)
+                self?.commitAll(); self?.loadSettings()
+            }, for: .touchUpInside)
+            menu.addArrangedSubview(b)
         }
+        menu.frame = CGRect(x: 0, y: 0, width: view.bounds.width, height: CandidateBar.height)
+        view.addSubview(menu)
+    }
+
+    // MARK: 変換
+
+    private func compute(_ y: String, learned: [String: [String]], user: [String: [String]], old: Bool) -> [Shown] {
+        var out: [Shown] = [], seen = Set<String>()
+        func add(_ s: String, _ used: Int) {
+            let t = old ? kyujitai?.map(s) ?? s : s
+            if seen.insert("\(used)\t\(t)").inserted { out.append(Shown(show: t, raw: s, used: used)) }
+        }
+        learned[y]?.forEach { add($0, y.count) }
+        let all = engine?.candidates(y) ?? [Candidate(text: y, used: y.count)]
+        if let c = all.first { add(c.text, c.used) }
+        user[y]?.forEach { add($0, y.count) }
+        all.forEach { add($0.text, $0.used) }
+        return out
+    }
+
+    private func apply(_ c: [Shown], _ y: String) {
+        cands = c; candsFor = y
+        bar.show(c.map(\.show))
+    }
+
+    /// 読みが変わったあと。画面の字はすぐ直し、候補はできしだい出す。
+    private func refresh() {
+        highlighted = -1
+        showingFaces = false
+        mark()
+        updateTitles()
+        let y = comp
+        wanted.value = y
+        guard !y.isEmpty else { apply([], ""); return }
+        let l = learned, u = userWords, o = old
+        queue.async { [weak self] in
+            guard let self else { return }
+            // もう次の字が打たれていたら計算しない
+            guard self.wanted.value == y else { return }
+            let c = self.compute(y, learned: l, user: u, old: o)
+            DispatchQueue.main.async { if self.comp == y, self.candsFor != y { self.apply(c, y) } }
+        }
+    }
+
+    private func learn(_ reading: String, _ text: String) {
+        guard reading != text else { return }
+        var a = learned[reading] ?? []
+        a.removeAll { $0 == text }
+        a.insert(text, at: 0)
+        learned[reading] = Array(a.prefix(3))
+        if learned.count > 1500 { learned.keys.prefix(200).forEach { learned[$0] = nil } }
+        UserDefaults.standard.set(learned, forKey: "learned")
     }
 
     // MARK: 相手のアプリへの書き込み
 
-    /// 英数字を打ち終えたら、カーソルをその左へ戻す
-    private func settle() {
-        if asciiRun > 0 { textDocumentProxy.adjustTextPosition(byCharacterOffset: -asciiRun); asciiRun = 0 }
+    /// 入力中の字を、下線つきでその場に出す
+    private func mark() {
+        lastEdit = Date()
+        let p = textDocumentProxy
+        guard !comp.isEmpty else {
+            p.setMarkedText("", selectedRange: NSRange(location: 0, length: 0)); p.unmarkText(); return
+        }
+        var s = comp
+        if cands.indices.contains(highlighted) { s = cands[highlighted].show + comp.dropFirst(cands[highlighted].used) }
+        let m = rtl ? mirrored(s) : s
+        p.setMarkedText(m, selectedRange: NSRange(location: rtl ? 0 : m.utf16.count, length: 0))
     }
 
-    /// 右から読むモードでは、逆順にして入れてからカーソルを左へ戻す。続きは自然に左へ伸びる。
-    private func write(_ s: String) {
-        guard rtl else { textDocumentProxy.insertText(s); return }
-        if s.count == 1, let c = s.first, c.isASCII, !c.isWhitespace, !"()[]{}<>".contains(c) {
-            textDocumentProxy.insertText(s); asciiRun += 1; return
+    private func begin() {
+        guard comp.isEmpty else { return }
+        asciiAfter = rtl ? textDocumentProxy.documentContextAfterInput?.prefix(while: isHalf).count ?? 0 : 0
+    }
+
+    /// 入力中の字を text に置きかえて確定する。右から読むときは、そのあとカーソルを左端へ戻す。
+    private func write(_ text: String) {
+        lastEdit = Date()
+        let p = textDocumentProxy
+        func put(_ m: String) {
+            guard !m.isEmpty else { return }
+            p.setMarkedText(m, selectedRange: NSRange(location: m.utf16.count, length: 0))
+            p.unmarkText()
         }
-        settle()
-        let m = mirrored(s)
-        textDocumentProxy.insertText(m)
-        textDocumentProxy.adjustTextPosition(byCharacterOffset: -m.utf16.count)
+        guard rtl else { put(text); return }
+        let half = text.prefix(while: isHalf)
+        if asciiAfter > 0, !half.isEmpty {
+            // 前の英数字の続きなので、その右端に足す
+            p.setMarkedText("", selectedRange: NSRange(location: 0, length: 0)); p.unmarkText()
+            p.adjustTextPosition(byCharacterOffset: asciiAfter)
+            p.insertText(String(half))
+            p.adjustTextPosition(byCharacterOffset: -(asciiAfter + half.count))
+        } else if !half.isEmpty || !text.isEmpty {
+            let m = mirrored(text)
+            put(m)
+            p.adjustTextPosition(byCharacterOffset: -m.utf16.count)
+            asciiAfter = text.reversed().prefix(while: isHalf).count
+            return
+        }
+        let rest = String(text.dropFirst(half.count))
+        if rest.isEmpty { asciiAfter += half.count; return }
+        let m = mirrored(rest)
+        put(m)
+        p.adjustTextPosition(byCharacterOffset: -m.utf16.count)
+        asciiAfter = rest.reversed().prefix(while: isHalf).count
+    }
+
+    private func later(_ f: @escaping () -> Void) {
+        // カーソル移動が相手に届いてから動かす
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.03, execute: f)
     }
 
     private func deleteOne() {
+        lastEdit = Date()
         let p = textDocumentProxy
-        guard rtl else { p.deleteBackward(); return }
-        if asciiRun > 0 { p.deleteBackward(); asciiRun -= 1; return }
-        if let c = p.documentContextAfterInput?.first, c != "\n" {
-            p.adjustTextPosition(byCharacterOffset: String(c).utf16.count)
-            // カーソル移動が相手に届いてから消す
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.03) { p.deleteBackward() }
+        guard rtl, (p.selectedText ?? "").isEmpty else { p.deleteBackward(); return }
+        if let after = p.documentContextAfterInput, let c = after.first, c != "\n" {
+            // 最後に書いた字は、カーソルの右にある。英数字の列なら、その右端の字。
+            let run = after.prefix(while: isHalf).count
+            let n = run > 1 ? run : String(c).utf16.count
+            p.adjustTextPosition(byCharacterOffset: n)
+            later {
+                p.deleteBackward()
+                if run > 1 { p.adjustTextPosition(byCharacterOffset: -(run - 1)) }
+            }
         } else if p.documentContextBeforeInput?.last == "\n" {
             // 空の行を消して、一つ上の行の左端（続きを書く位置）へ
             let line = p.documentContextBeforeInput?.dropLast().split(separator: "\n", omittingEmptySubsequences: false).last ?? ""
@@ -315,76 +398,167 @@ final class KeyboardViewController: UIInputViewController {
         }
     }
 
+    /// 相手のアプリで別の場所が押されたり、送信で欄が空になったりしたら、入力中の字を手放す
+    override func textDidChange(_ textInput: UITextInput?) {
+        super.textDidChange(textInput)
+        overrideUserInterfaceStyle = textDocumentProxy.keyboardAppearance == .dark ? .dark : .unspecified
+        if Date().timeIntervalSince(lastEdit) > 0.6, !comp.isEmpty {
+            textDocumentProxy.unmarkText()
+            reset()
+        } else { updateTitles() }
+    }
+
     // MARK: キーの動き
 
-    private func input(_ c: Character, key: Int, flicked: Bool) {
-        let layout = mode.layout[key]
-        let ring = Array(mode == .kana && key == 7 ? "やゆよ" : (mode == .abc && upper ? layout.uppercased() : layout))
-        if !flicked, !flickOnly, let cy = cycle, cy.key == key, Date().timeIntervalSince(cy.time) < 1 {
+    private func change(_ m: Mode) { mode = m; cycle = nil; buildKeys() }
+
+    private func input(_ key: Int, _ dir: Int) {
+        if highlighted >= 0 { choose(highlighted); if !comp.isEmpty { commitAll() } }
+        last = nil
+        let ring = mode.ring(key)
+        if dir == 0, !flickOnly, let cy = cycle, cy.key == key, !comp.isEmpty {
             let i = (cy.index + 1) % ring.count
-            cycle = (key, i, Date())
-            if mode == .kana { comp.removeLast(); comp.append(ring[i]); refresh(); return }
-            // 直前の1字を差し替える
-            deleteOne()
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.06) { [weak self] in self?.write(String(ring[i])) }
-            return
+            cycle = (key, i)
+            comp.removeLast(); comp.append(ring[i])
+        } else {
+            begin()
+            cycle = dir == 0 ? (key, 0) : nil
+            comp.append(Array(mode.layout[key])[dir])
         }
-        cycle = flicked ? nil : (key, 0, Date())
-        if mode == .kana { comp.append(c); refresh() } else { commitReading(); write(String(c)) }
-    }
-
-    private func commitReading() {
-        guard !comp.isEmpty else { return }
-        write(comp); comp = ""; refresh()
-    }
-
-    private func choose(_ i: Int) {
-        guard cands.indices.contains(i) else { return }
-        cycle = nil
-        write(cands[i].show)
-        comp = String(comp.dropFirst(cands[i].used))
         refresh()
     }
 
-    private func modify() {
+    /// 選んでいる候補か、読みのままで確定する
+    private func commitAll() {
+        guard !comp.isEmpty else { return }
+        write(comp)
+        comp = ""; cycle = nil
+        clear()
+    }
+
+    /// 確定のあと。mark() を呼ぶと書いた字のカーソルが乱れるので、表示だけ直す。
+    private func clear() {
+        highlighted = -1; showingFaces = false
+        apply([], "")
+        updateTitles()
+    }
+
+    private func choose(_ i: Int) {
         cycle = nil
-        guard let c = comp.last, let m = modifiers[c] else { return }
-        comp.removeLast(); comp.append(m); refresh()
+        if showingFaces {
+            guard faces.indices.contains(i) else { return }
+            // 顔文字は左右の向きを変えずに入れる
+            let p = textDocumentProxy
+            lastEdit = Date()
+            p.insertText(faces[i])
+            if rtl { p.adjustTextPosition(byCharacterOffset: -faces[i].utf16.count) }
+            clear(); return
+        }
+        guard candsFor == comp, cands.indices.contains(i) else { return }
+        let c = cands[i], reading = String(comp.prefix(c.used))
+        learn(reading, c.raw)
+        write(c.show)
+        comp = String(comp.dropFirst(c.used))
+        last = comp.isEmpty ? (reading, rtl ? mirrored(c.show) : c.show) : nil
+        if bar.expanded { bar.expand(false) }
+        if comp.isEmpty { clear() } else { refresh() }
+    }
+
+    private func modify() {
+        if highlighted >= 0 { highlighted = -1; bar.select(-1) }
+        if comp.isEmpty {
+            guard mode == .kana else { return }
+            showingFaces.toggle()
+            bar.show(showingFaces ? faces : [])
+            return
+        }
+        guard let c = comp.last else { return }
+        let m: Character
+        if let x = modifiers[c] { m = x } else if c.isASCII, c.isLetter { m = Character(c.isLowercase ? c.uppercased() : c.lowercased()) } else { return }
+        cycle = nil
+        comp.removeLast(); comp.append(m)
+        refresh()
     }
 
     private func advance() {
-        if cycle != nil { cycle = nil; return }
-        settle()
-        if comp.isEmpty { textDocumentProxy.adjustTextPosition(byCharacterOffset: rtl ? -1 : 1) }
+        if !comp.isEmpty { cycle = nil; return }
+        moveCursor(rtl ? -1 : 1)
     }
 
-    private func backspace() {
-        cycle = nil
-        if comp.isEmpty { deleteOne() } else { comp.removeLast(); refresh() }
+    private func moveCursor(_ n: Int) {
+        guard comp.isEmpty else { return }
+        last = nil
+        textDocumentProxy.adjustTextPosition(byCharacterOffset: n)
+    }
+
+    /// 同じキーを押しすぎたときは一つ前の字へ。確定した直後は読みへ戻す。
+    private func undo() {
+        if let cy = cycle, !comp.isEmpty {
+            let r = mode.ring(cy.key), i = (cy.index + r.count - 1) % r.count
+            cycle = (cy.key, i)
+            comp.removeLast(); comp.append(r[i])
+            refresh(); return
+        }
+        guard comp.isEmpty, let l = last else { return }
+        last = nil
+        let p = textDocumentProxy
+        let there = rtl ? p.documentContextAfterInput?.hasPrefix(l.written) : p.documentContextBeforeInput?.hasSuffix(l.written)
+        guard there == true else { return }
+        lastEdit = Date()
+        if rtl { p.adjustTextPosition(byCharacterOffset: l.written.utf16.count) }
+        later { [weak self] in
+            for _ in l.written { p.deleteBackward() }
+            self?.later { self?.begin(); self?.comp = l.reading; self?.refresh() }
+        }
+    }
+
+    private func backspace(_ count: Int) {
+        cycle = nil; last = nil
+        if showingFaces { showingFaces = false; bar.show([]); return }
+        if highlighted >= 0 { highlighted = -1; bar.select(-1); mark(); return }
+        if !comp.isEmpty {
+            comp.removeLast(); refresh()
+        } else {
+            deleteOne()
+            // 長く押していると速くなる
+            if count > 20 && !rtl { deleteOne(); deleteOne() }
+        }
     }
 
     private func space() {
-        cycle = nil
-        if cands.isEmpty { write(mode == .kana ? "　" : " "); return }
+        cycle = nil; last = nil
+        if comp.isEmpty {
+            if showingFaces { clear() }
+            let s = mode == .kana ? "　" : " "
+            lastEdit = Date()
+            textDocumentProxy.insertText(s)
+            if rtl { textDocumentProxy.adjustTextPosition(byCharacterOffset: -1) }
+            return
+        }
+        if candsFor != comp {
+            // 候補がまだなら、ここでだけ待つ
+            let y = comp, l = learned, u = userWords, o = old
+            apply(queue.sync { compute(y, learned: l, user: u, old: o) }, y)
+        }
+        guard !cands.isEmpty else { return }
         highlighted = (highlighted + 1) % cands.count
-        drawCandidates()
-        candStack.layoutIfNeeded()
-        candScroll.layoutIfNeeded()
-        candScroll.scrollRectToVisible(candStack.arrangedSubviews[highlighted].frame, animated: false)
+        bar.select(highlighted)
+        mark()
     }
 
     private func enter() {
         cycle = nil
         if !comp.isEmpty {
-            if highlighted >= 0 { choose(highlighted) } else { commitReading() }
+            if highlighted >= 0 { choose(highlighted) } else { commitAll() }
             return
         }
-        settle()
-        if rtl, let rest = textDocumentProxy.documentContextAfterInput?.split(separator: "\n", omittingEmptySubsequences: false).first, !rest.isEmpty {
+        last = nil
+        lastEdit = Date()
+        let p = textDocumentProxy
+        if rtl, let rest = p.documentContextAfterInput?.split(separator: "\n", omittingEmptySubsequences: false).first, !rest.isEmpty {
             // 行の右端まで戻ってから改行する
-            textDocumentProxy.adjustTextPosition(byCharacterOffset: rest.utf16.count)
-            let p = textDocumentProxy
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.03) { p.insertText("\n") }
-        } else { textDocumentProxy.insertText("\n") }
+            p.adjustTextPosition(byCharacterOffset: rest.utf16.count)
+            later { p.insertText("\n") }
+        } else { p.insertText("\n") }
     }
 }

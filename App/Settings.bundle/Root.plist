@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<key>ApplicationGroupContainerIdentifier</key><string>group.app.kyujitai.kb</string>
+<key>PreferenceSpecifiers</key><array>
+<dict><key>Type</key><string>PSGroupSpecifier</string><key>Title</key><string>キーボード</string><key>FooterText</key><string>変えた設定は、次にキーボードを出したときから使われます。</string></dict>
+<dict><key>Type</key><string>PSToggleSwitchSpecifier</string><key>Title</key><string>右から左に書く</string><key>Key</key><string>rtl</string><key>DefaultValue</key><true/></dict>
+<dict><key>Type</key><string>PSToggleSwitchSpecifier</string><key>Title</key><string>旧字体に変換</string><key>Key</key><string>old</string><key>DefaultValue</key><true/></dict>
+<dict><key>Type</key><string>PSToggleSwitchSpecifier</string><key>Title</key><string>フリックのみ</string><key>Key</key><string>flick</string><key>DefaultValue</key><false/></dict>
+</array></dict></plist>

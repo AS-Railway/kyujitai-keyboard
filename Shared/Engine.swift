@@ -96,22 +96,29 @@ final class Engine {
         s.unicodeScalars.allSatisfy { (0x30A1...0x30F6).contains($0.value) || $0.value == 0x30FC }
     }
 
+    private typealias Path = (t: Int, s: String)
+    /// 前回の計算結果。続きを打ったときは、増えた字の分だけ計算する。
+    private var latticeKey: [Character] = []
+    private var lattice: [[(r: Int, p: [Path])]] = []
+
     func convert(_ y: String, _ k: Int = 4) -> [String] {
-        typealias Path = (t: Int, s: String)
         let ch = Array(y), N = ch.count
         guard N > 0 else { return [] }
-        var end = [[(r: Int, p: [Path])]](repeating: [], count: N + 1)
-        end[0] = [(bos, [(0, "")])]
-        for i in 0..<N {
-            if end[i].isEmpty { continue }
-            for L in 1...min(14, N - i) {
-                let yy = String(ch[i..<(i + L)])
+        if lattice.isEmpty { lattice = [[(bos, [(0, "")])]] }
+        var same = 0
+        while same < min(N, latticeKey.count, lattice.count - 1), ch[same] == latticeKey[same] { same += 1 }
+        lattice.removeLast(lattice.count - 1 - same)
+        latticeKey = ch
+        for j in (same + 1)..<(max(N, same) + 1) {
+            var nodes: [(r: Int, p: [Path])] = []
+            for i in max(0, j - 14)..<j where !lattice[i].isEmpty {
+                let yy = String(ch[i..<j])
                 var ws = get(yy)
-                if L == 1 && ws.isEmpty { ws = [Word(s: yy, c: 9000, l: unknown, r: unknown)] }
+                if j - i == 1 && ws.isEmpty { ws = [Word(s: yy, c: 9000, l: unknown, r: unknown)] }
                 for w in ws {
                     let extra = w.s.count < 4 && Engine.isKatakana(w.s) ? 2500 : 0
                     var ps: [Path] = []
-                    for nd in end[i] {
+                    for nd in lattice[i] {
                         let c = link(nd.r, w.l) + w.c + extra
                         for q in nd.p { ps.append((q.t + c, q.s)) }
                     }
@@ -121,14 +128,15 @@ final class Engine {
                         best.append(q)
                         if best.count == k { break }
                     }
-                    end[i + L].append((w.r, best.map { ($0.t, $0.s + w.s) }))
+                    nodes.append((w.r, best.map { ($0.t, $0.s + w.s) }))
                 }
             }
-            end[i + 1].sort { $0.p[0].t < $1.p[0].t }
-            if end[i + 1].count > 40 { end[i + 1].removeLast(end[i + 1].count - 40) }
+            nodes.sort { $0.p[0].t < $1.p[0].t }
+            if nodes.count > 40 { nodes.removeLast(nodes.count - 40) }
+            lattice.append(nodes)
         }
         var all: [Path] = []
-        for nd in end[N] { for q in nd.p { all.append((q.t + link(nd.r, bos), q.s)) } }
+        for nd in lattice[N] { for q in nd.p { all.append((q.t + link(nd.r, bos), q.s)) } }
         all.sort { $0.t < $1.t }
         var out: [String] = []
         for q in all where !out.contains(q.s) { out.append(q.s); if out.count == k { break } }
@@ -140,6 +148,11 @@ final class Engine {
         var out: [Candidate] = [], seen = Set<String>()
         let ch = Array(y), N = ch.count
         func add(_ s: String, _ u: Int) { if seen.insert("\(u)\t\(s)").inserted { out.append(Candidate(text: s, used: u)) } }
+        if ch.allSatisfy(\.isASCII) {
+            // 英数字だけのとき
+            [y, y.capitalized, y.uppercased(), y.lowercased(), y.applyingTransform(.fullwidthToHalfwidth, reverse: true) ?? y].forEach { add($0, N) }
+            return out
+        }
         convert(y).forEach { add($0, N) }
         get(y).forEach { add($0.s, N) }
         if N >= 2 { predict(y).forEach { add($0, N) } }
@@ -155,37 +168,51 @@ final class Engine {
 
 /// 新字体 → 旧字体
 struct Kyujitai: Decodable {
-    let char: [String: String]
-    let compat: [String: String]
-    let word: [String: String]
+    private enum Keys: String, CodingKey { case char, compat, word }
+    private var chars: [Character: Character] = [:]
+    private var words: [(from: [Character], to: [Character])] = []
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: Keys.self)
+        for (k, h) in try c.decode([String: String].self, forKey: .compat) {
+            if let a = k.first, let v = UInt32(h, radix: 16), let u = Unicode.Scalar(v) { chars[a] = Character(u) }
+        }
+        for (k, v) in try c.decode([String: String].self, forKey: .char) {
+            if let a = k.first, let b = v.first { chars[a] = b }
+        }
+        // 長い語を後に当てて優先する
+        words = try c.decode([String: String].self, forKey: .word).map { (Array($0.key), Array($0.value)) }
+            .filter { $0.from.count == $0.to.count && !$0.from.isEmpty }
+            .sorted { ($0.from.count, String($0.from)) < ($1.from.count, String($1.from)) }
+    }
 
     func map(_ s: String) -> String {
-        let src = s.map(String.init)
-        var out = src.map { c -> String in
-            if let k = char[c] { return k }
-            if let h = compat[c], let v = UInt32(h, radix: 16), let u = Unicode.Scalar(v) { return String(Character(u)) }
-            return c
-        }
-        for (k, v) in word {
-            let a = k.map(String.init), b = v.map(String.init)
-            guard a.count == b.count, src.count >= a.count else { continue }
-            for i in 0...(src.count - a.count) where Array(src[i..<(i + a.count)]) == a {
-                out.replaceSubrange(i..<(i + a.count), with: b)
+        let src = Array(s)
+        var out = src.map { chars[$0] ?? $0 }
+        for w in words where src.count >= w.from.count {
+            for i in 0...(src.count - w.from.count) where src[i] == w.from[0] && src[i..<(i + w.from.count)].elementsEqual(w.from) {
+                out.replaceSubrange(i..<(i + w.from.count), with: w.to)
             }
         }
-        return out.joined()
+        return String(out)
     }
 }
 
+private let brackets: [Character: Character] = {
+    var m: [Character: Character] = [:]
+    for p in ["()", "（）", "「」", "『』", "【】", "[]", "〔〕", "{}", "〈〉", "《》", "<>"] { let a = Array(p); m[a[0]] = a[1]; m[a[1]] = a[0] }
+    return m
+}()
+
+/// 右から左の並びでも、順番を保つ半角の英数字か
+func isHalf(_ c: Character) -> Bool { c.isASCII && !c.isWhitespace && brackets[c] == nil }
+
 /// 右から左の並びにする。英数字の列はそのままの順、括弧は左右を入れ替える。
 func mirrored(_ s: String) -> String {
-    let pairs = ["()", "（）", "「」", "『』", "【】", "[]", "〔〕", "{}", "〈〉", "《》", "<>"]
-    var m: [Character: Character] = [:]
-    for p in pairs { let a = Array(p); m[a[0]] = a[1]; m[a[1]] = a[0] }
     var units: [String] = [], inRun = false
     for c in s {
-        let half = c.isASCII && !c.isWhitespace && m[c] == nil
-        if half && inRun { units[units.count - 1].append(c) } else { units.append(String(m[c] ?? c)) }
+        let half = isHalf(c)
+        if half && inRun { units[units.count - 1].append(c) } else { units.append(String(brackets[c] ?? c)) }
         inRun = half
     }
     return units.reversed().joined()
