@@ -29,16 +29,19 @@ final class TypingTests: XCTestCase {
         let p = XCUIApplication(bundleIdentifier: "com.apple.Preferences")
         p.terminate(); p.launch()
         func tap(_ t: String) -> Bool {
-            let e = p.cells.staticTexts[t].firstMatch, b = p.buttons[t].firstMatch, any = p.staticTexts[t].firstMatch
+            let found = p.cells.descendants(matching: .any).matching(NSPredicate(format: "label == %@", t))
             for _ in 0..<8 {
-                for x in [e, b, any] where x.exists && x.isHittable { x.tap(); sleep(2); return true }
-                p.swipeUp(velocity: .slow); sleep(1)
+                _ = found.firstMatch.waitForExistence(timeout: 3)
+                for x in [p.cells[t].firstMatch, found.firstMatch] where x.exists && !x.frame.isEmpty && x.frame.midY < p.frame.maxY - 60 {
+                    x.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap(); sleep(2); return true
+                }
+                p.swipeUp(velocity: .slow); sleep(2)
             }
             shot("no-\(t)"); print(p.debugDescription); return false
         }
         guard tap("General"), tap("Keyboard"), tap("Keyboards") else { XCTFail("設定が開けない"); return }
-        if !p.staticTexts["旧字体"].exists {
-            guard tap("Add New Keyboard..."), tap("旧字体") else { XCTFail("キーボードを追加できない"); return }
+        if !p.cells["旧字体"].exists, !p.staticTexts["旧字体"].exists {
+            guard tap("Add New Keyboard"), tap("旧字体") else { XCTFail("キーボードを追加できない"); return }
         }
         shot("keyboards")
         p.terminate()
@@ -104,11 +107,12 @@ final class TypingTests: XCTestCase {
 
     /// 「設定」アプリで変えたことが、アプリに伝わるか
     func test3設定アプリ() {
+        XCUIApplication(bundleIdentifier: "com.apple.Preferences").terminate()
         app.launch()
         app.buttons["「設定」アプリで開く"].tap()
         let p = XCUIApplication(bundleIdentifier: "com.apple.Preferences")
         let s = p.switches["旧字体に変換"].firstMatch
-        let there = s.waitForExistence(timeout: 10)
+        let there = s.waitForExistence(timeout: 40)
         shot("settings-app")
         if !there { print(p.debugDescription) }
         XCTAssertTrue(there, "「設定」アプリに項目がない")
