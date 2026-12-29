@@ -56,6 +56,8 @@ final class TypingTests: XCTestCase {
             // 英語の純正キーボードが初回に出す案内を閉じる
             let tip = app.buttons["Continue"].firstMatch
             if tip.exists { tip.tap(); sleep(2) }
+            // 遅い機械では、切り替え中にキーボードが閉じることがある。落ちたときは記録から分かる。
+            if !app.keyboards.firstMatch.exists, !app.buttons["Next keyboard"].exists { shot("closed"); print("closed: \(app.state.rawValue)"); field.tap(); continue }
             let g = app.buttons["Next keyboard"].firstMatch
             if g.exists { g.tap() }
         }

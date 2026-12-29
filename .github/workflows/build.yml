@@ -54,6 +54,10 @@ jobs:
             grep -q 'Executed 1 test' /tmp/shots/log.txt || R=1
             grep -q "Failed to initialize for UI testing" /tmp/shots/log.txt || break
           done
+          # キーボードやアプリが落ちた記録を集める。1つでもあれば失敗にする
+          find ~/Library/Logs/DiagnosticReports -name 'Kyujitai*' -exec cp {} /tmp/shots/ \; || true
+          xcrun simctl spawn $ID log show --last 25m --style compact --predicate 'process BEGINSWITH "Kyujitai" OR (eventMessage CONTAINS "app.kyujitai.kb" AND (process == "SpringBoard" OR process == "runningboardd"))' 2>/dev/null | tail -4000 > /tmp/shots/system.txt || true
+          if ls /tmp/shots/Kyujitai* 2>/dev/null; then echo "error: 落ちた記録がある"; R=1; fi
           exit $R
       - uses: actions/upload-artifact@v4
         if: always()
