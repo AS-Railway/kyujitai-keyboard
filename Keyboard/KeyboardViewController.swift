@@ -404,20 +404,29 @@ final class KeyboardViewController: UIInputViewController {
             let before = p.documentContextBeforeInput ?? "", emptyLine = before.isEmpty || before.last == "\n"
             p.deleteBackward()
             // 空の行を消したら、一つ上の行の左端（続きを書く位置）へ
-            if emptyLine { let stamp = lastEdit; later { [weak self] in self?.goLineStart(8, stamp) } }
+            trace("delete at line end, before \(before.utf16.count), emptyLine \(emptyLine)")
+            if emptyLine { let stamp = lastEdit; later { [weak self] in self?.goLineStart(stamp) } }
         }
     }
 
     /// 行の左端までカーソルを動かす。相手の返事が遅れたり、一度に見える範囲が限られたりするので、くり返す。
-    /// 途中で次の操作があったらやめる。
-    private func goLineStart(_ tries: Int, _ stamp: Date) {
+    /// 途中で次の操作があったらやめる。返事が来ないまま3秒たったときもやめる。
+    private func goLineStart(_ stamp: Date, moved: Bool = false) {
         let p = textDocumentProxy
-        guard tries > 0, comp.isEmpty, lastEdit == stamp else { return }
-        if let line = p.documentContextBeforeInput?.split(separator: "\n", omittingEmptySubsequences: false).last, !line.isEmpty {
-            p.adjustTextPosition(byCharacterOffset: -line.utf16.count)
-            // 古い返事を見て動かしすぎないよう、長めに待ってから残りを確かめる
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { [weak self] in self?.goLineStart(tries - 1, stamp) }
-        } else { later { [weak self] in self?.goLineStart(tries - 1, stamp) } }
+        guard comp.isEmpty, lastEdit == stamp, Date().timeIntervalSince(stamp) < 3 else { trace("line start: stop, moved \(moved)"); return }
+        let line = p.documentContextBeforeInput?.split(separator: "\n", omittingEmptySubsequences: false).last ?? ""
+        trace("line start: before \(line.utf16.count), moved \(moved)")
+        if line.isEmpty, moved { return }
+        if !line.isEmpty { p.adjustTextPosition(byCharacterOffset: -line.utf16.count) }
+        // 古い返事を見て動かしすぎないよう、動かしたあとは長めに待ってから残りを確かめる
+        DispatchQueue.main.asyncAfter(deadline: .now() + (line.isEmpty ? 0.03 : 0.2)) { [weak self] in self?.goLineStart(stamp, moved: moved || !line.isEmpty) }
+    }
+
+    /// テスト版だけの記録。打った文字は残さず、文字数だけを出す。
+    private func trace(_ s: @autoclosure () -> String) {
+        #if DEBUG
+        NSLog("%@", "KBTRACE " + s())
+        #endif
     }
 
     /// 相手のアプリで別の場所が押されたり、送信で欄が空になったりしたら、入力中の字を手放す

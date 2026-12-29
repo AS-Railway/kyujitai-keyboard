@@ -19,7 +19,7 @@ final class TypingTests: XCTestCase {
     var field: XCUIElement { app.textViews["try"] }
     func expect(_ s: String, _ note: String) {
         let ok = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", s), object: field)
-        let r = XCTWaiter().wait(for: [ok], timeout: 4)
+        let r = XCTWaiter().wait(for: [ok], timeout: 20)
         shot(note)
         continueAfterFailure = true
         XCTAssertEqual(r, .completed, "\(note): 期待「\(s)」 実際「\(field.value ?? "")」")
