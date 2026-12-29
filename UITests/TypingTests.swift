@@ -53,6 +53,9 @@ final class TypingTests: XCTestCase {
         for _ in 0..<5 {
             // 読み込み中は、iOSが純正の見た目を仮に出す。このキーボードにしかない「もどす」を待つ。
             if key("もどす").waitForExistence(timeout: 12) { sleep(1); shot("open"); return }
+            // 英語の純正キーボードが初回に出す案内を閉じる
+            let tip = app.buttons["Continue"].firstMatch
+            if tip.exists { tip.tap(); sleep(2) }
             let g = app.buttons["Next keyboard"].firstMatch
             if g.exists { g.tap() }
         }
@@ -69,7 +72,7 @@ final class TypingTests: XCTestCase {
 
     override func setUp() { continueAfterFailure = false }
 
-    func test1右から() {
+    func test1RightToLeft() {
         open()
         toukyoueki()
         expect("きえうょきうと", "reading")
@@ -88,7 +91,7 @@ final class TypingTests: XCTestCase {
         press("削除"); expect("adか驛京東", "ascii-delete")
     }
 
-    func test2左からと設定() {
+    func test2LeftToRight() {
         addKeyboard()
         app.launch()
         let s = app.switches["右から左に書く"]
@@ -105,11 +108,14 @@ final class TypingTests: XCTestCase {
         // 速く続けて打っても落とさない
         for _ in 0..<5 { press("か"); press("さ"); press("た") }
         expect("かさたかさたかさたかさたかさた", "fast")
-        key("候補を広げる").tap(); shot("expanded")
+        key("候補を広げる").tap()
+        let gone = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: key("もどす"))
+        let r = XCTWaiter().wait(for: [gone], timeout: 10); shot("expanded")
+        XCTAssertEqual(r, .completed, "候補が広がらない")
     }
 
     /// 「設定」アプリで変えたことが、アプリに伝わるか
-    func test3設定アプリ() {
+    func test3SettingsApp() {
         app.launch(); app.terminate()
         p.terminate(); p.launch()
         guard tap("Apps"), tap("旧字体") else { XCTFail("「設定」アプリに旧字体がない"); return }
